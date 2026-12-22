@@ -2595,7 +2595,11 @@
       }
     }
 
-    requestAnimationFrame(frame);
+    if (!state.playing && state.style !== 'lens' && state.style !== 'spectrum') {
+      setTimeout(() => requestAnimationFrame(frame), 250);
+    } else {
+      requestAnimationFrame(frame);
+    }
   }
   requestAnimationFrame(frame);
 

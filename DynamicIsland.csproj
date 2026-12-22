@@ -22,6 +22,8 @@
     <Description>Solin — Windows Dynamic Island with crisp desktop lyrics, studio music wallpapers, live WASAPI spectrum, widgets, OCR, and AI chat.</Description>
     <Copyright>Copyright (c) 2026 berxikk, MIT License</Copyright>
     <SatelliteResourceLanguages>ru;en;tr</SatelliteResourceLanguages>
+    <EnableSourceLink>false</EnableSourceLink>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
 
     <!-- ScreenRecorderLib is native x64; keep the output path without a platform folder. -->
     <Platforms>x64</Platforms>

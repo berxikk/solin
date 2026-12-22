@@ -101,6 +101,7 @@ public partial class MainWindow
             _lastSentLinesSig = null;
             _lastSentIdleSig = null;
             PushWallpaperLyricsTick(null, EventArgs.Empty);
+            _ = Task.Delay(3500).ContinueWith(_ => MemoryTrim.Trim(force: true));
         };
         bool ok = await _webWallpaper.StartAsync();
         if (!ok)
@@ -140,6 +141,7 @@ public partial class MainWindow
         if (save) { _settings.WallpaperLyrics = false; _settings.Save(); }
         RefreshWallpaperLyricsUi();
         VizControl();
+        MemoryTrim.Trim(force: true);
     }
 
     private void SetWallpaperLyricsStyle(string style)
@@ -279,6 +281,7 @@ public partial class MainWindow
     {
         _webWallpaper?.ReconcileZOrder();
         VizControl();
+        if (_lastMedia?.IsPlaying != true) MemoryTrim.Trim();
     }
 
     private void PushWallpaperLyricsTick(object? sender, EventArgs e)

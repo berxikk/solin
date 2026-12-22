@@ -145,8 +145,11 @@ public sealed class WebWallpaperHost : IDisposable
 
         var options = new CoreWebView2EnvironmentOptions(
             "--disable-features=CalculateNativeWinOcclusion --autoplay-policy=no-user-gesture-required " +
+            "--in-process-gpu --renderer-process-limit=1 --disable-gpu-shader-disk-cache " +
             "--disable-extensions --disable-background-networking --disable-sync --disable-component-update " +
-            "--disable-default-apps --no-first-run --js-flags=--max-old-space-size=64");
+            "--disable-default-apps --no-first-run --disable-speech-api --disable-metrics --disable-metrics-reporting " +
+            "--disable-domain-reliability --disable-client-side-phishing-detection --disable-print-preview " +
+            "--js-flags=--max-old-space-size=48");
 
         try
         {
