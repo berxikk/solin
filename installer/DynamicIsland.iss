@@ -1,0 +1,146 @@
+; Solin for Windows — installer (Inno Setup 6).
+;
+;   dotnet publish DynamicIsland.csproj -c Release -r win-x64 --self-contained true -o publish/DynamicIsland
+;   iscc /DAppVer=1.0.0 installer\DynamicIsland.iss          -> dist\Solin-1.0.0-setup.exe
+;
+; Per-user install (no admin rights), Start-menu entry, optional desktop icon and autostart,
+; a proper entry in Windows "Installed apps", and an uninstaller that cleans up autostart
+; and optionally removes settings, notes and chat logins.
+
+#ifndef AppVer
+  #define AppVer "1.0.0"
+#endif
+
+[Setup]
+AppId={{B9E4A1C2-7F38-4D6E-9A15-3C8E2F4B6D01}
+AppName=Solin
+AppVersion={#AppVer}
+AppVerName=Solin {#AppVer}
+AppPublisher=berxikk
+AppPublisherURL=https://github.com/berxikk/solin
+AppSupportURL=https://github.com/berxikk/solin/issues
+AppUpdatesURL=https://github.com/berxikk/solin/releases
+VersionInfoVersion={#AppVer}
+DefaultDirName={localappdata}\Programs\Solin
+DisableProgramGroupPage=yes
+DisableDirPage=auto
+DisableWelcomePage=no
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir=..\dist
+OutputBaseFilename=Solin-{#AppVer}-setup
+SetupIconFile=..\Assets\icon.ico
+UninstallDisplayIcon={app}\DynamicIsland.exe
+UninstallDisplayName=Solin
+WizardStyle=modern
+WizardImageFile=wizard.bmp
+WizardSmallImageFile=wizard-small.bmp
+Compression=lzma2/ultra64
+SolidCompression=yes
+CloseApplications=no
+ShowLanguageDialog=auto
+LicenseFile=..\LICENSE
+
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "tr"; MessagesFile: "compiler:Languages\Turkish.isl"
+Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+Name: "uk"; MessagesFile: "compiler:Languages\Ukrainian.isl"
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
+Name: "de"; MessagesFile: "compiler:Languages\German.isl"
+Name: "pt"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
+
+[CustomMessages]
+en.AutoStart=Start Solin with Windows
+tr.AutoStart=Solin'i Windows ile başlat
+ru.AutoStart=Запускать Solin вместе с Windows
+uk.AutoStart=Запускати Solin разом із Windows
+es.AutoStart=Iniciar Solin con Windows
+de.AutoStart=Solin mit Windows starten
+pt.AutoStart=Iniciar o Solin com o Windows
+en.DeleteData=Also delete your settings, notes and chat logins?
+tr.DeleteData=Ayarlarınız, notlarınız ve sohbet oturumlarınız da silinsin mi?
+ru.DeleteData=Удалить также настройки, заметки и вход в чаты?
+uk.DeleteData=Видалити також налаштування, нотатки та вхід у чати?
+es.DeleteData=¿Eliminar también los ajustes, las notas y las sesiones de chat?
+de.DeleteData=Auch Einstellungen, Notizen und Chat-Anmeldungen löschen?
+pt.DeleteData=Excluir também configurações, notas e logins dos chats?
+en.Extras=Extras:
+tr.Extras=Ek Seçenekler:
+ru.Extras=Дополнительно:
+uk.Extras=Додатково:
+es.Extras=Extras:
+de.Extras=Extras:
+pt.Extras=Extras:
+
+[Tasks]
+Name: "autostart"; Description: "{cm:AutoStart}"; GroupDescription: "{cm:Extras}"
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:Extras}"; Flags: unchecked
+
+[Files]
+Source: "..\publish\DynamicIsland\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{autoprograms}\Solin"; Filename: "{app}\DynamicIsland.exe"
+Name: "{autodesktop}\Solin"; Filename: "{app}\DynamicIsland.exe"; Tasks: desktopicon
+
+[Registry]
+; same value the app's own "Start with Windows" switch uses, so both stay in sync
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DynamicIsland"; \
+  ValueData: """{app}\DynamicIsland.exe"""; Tasks: autostart; Flags: uninsdeletevalue
+
+[InstallDelete]
+; shortcuts from before the rename
+Type: files; Name: "{autoprograms}\Dynamic Island.lnk"
+Type: files; Name: "{autodesktop}\Dynamic Island.lnk"
+
+[Run]
+Filename: "{app}\DynamicIsland.exe"; Description: "{cm:LaunchProgram,Solin}"; Flags: nowait postinstall skipifsilent
+; auto-update (setup.exe /SILENT /RELAUNCH=1): start the new version straight away
+Filename: "{app}\DynamicIsland.exe"; Flags: nowait; Check: ShouldRelaunch
+
+[UninstallRun]
+; the app removes its Claude Code hooks and autostart entry itself
+Filename: "{app}\DynamicIsland.exe"; Parameters: "--uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "Cleanup"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}"
+
+[Code]
+function ShouldRelaunch(): Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
+
+{ Close a running island gently (it saves cookies and settings), then make sure it is gone. }
+procedure CloseIsland();
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM DynamicIsland.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(1500);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM DynamicIsland.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  CloseIsland();
+  Result := '';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  CloseIsland();
+  Result := True;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) then
+    if MsgBox(CustomMessage('DeleteData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    begin
+      DelTree(ExpandConstant('{userappdata}\DynamicIsland'), True, True, True);
+      DelTree(ExpandConstant('{localappdata}\DynamicIsland'), True, True, True);
+    end;
+end;
