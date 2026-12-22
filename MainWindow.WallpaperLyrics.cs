@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -6,21 +7,22 @@ using DynamicIsland.Services;
 namespace DynamicIsland;
 
 /// <summary>
-/// Controls the 100% native WPF / Direct2D Desktop Lyrics & Music Wallpaper embedded strictly behind desktop icons.
-/// Zero WebView2 / Chromium overhead.
+/// Controls the native WebView2 Desktop Lyrics Wallpaper embedded strictly behind desktop icons.
 /// </summary>
 public partial class MainWindow
 {
-    private NativeWallpaperHost? _nativeWallpaper;
-    private DispatcherTimer? _wallpaperTimer;
-    private DispatcherTimer? _wallpaperZTimer;
+    private WebWallpaperHost? _webWallpaper;
+    private DispatcherTimer? _webWallpaperTimer;
+    private DispatcherTimer? _webWallpaperZTimer;
     private bool _wallpaperUiSync;
     private bool _wallpaperHidIcons;
     private bool _wallpaperIconsWereVisible = true;
     private BitmapSource? _cachedArtRef;
-    private Color[] _cachedPalette = [Color.FromRgb(0x63, 0x66, 0xF1), Color.FromRgb(0x3B, 0x82, 0xF6), Color.FromRgb(0xA8, 0x55, 0xF7), Color.FromRgb(0xE4, 0xE4, 0xE7)];
-    private string? _cachedLinesKey;
-    private WallpaperLyricLine[] _cachedLines = [];
+    private string _cachedArtDataUri = "";
+    private string[] _cachedPalette = ["#6366F1", "#3B82F6", "#A855F7", "#E4E4E7"];
+    private string? _lastSentCoverUri;
+    private string? _lastSentLinesSig;
+    private string? _lastSentIdleSig;
 
     private static readonly (string Id, string Name, bool IsMusic)[] WallpaperStyles =
     [
@@ -72,15 +74,15 @@ public partial class MainWindow
 
     private void ToggleWallpaperLyrics()
     {
-        if (_nativeWallpaper is { IsActive: true })
+        if (_webWallpaper is { IsActive: true })
             StopWallpaperLyrics(save: true);
         else
             StartWallpaperLyrics(save: true);
     }
 
-    private void StartWallpaperLyrics(bool save = true)
+    private async void StartWallpaperLyrics(bool save = true)
     {
-        if (_nativeWallpaper is { IsActive: true })
+        if (_webWallpaper is { IsActive: true })
         {
             if (save) { _settings.WallpaperLyrics = true; _settings.Save(); }
             SyncWallpaperIcons(true);
@@ -89,11 +91,23 @@ public partial class MainWindow
             return;
         }
 
-        _nativeWallpaper = new NativeWallpaperHost();
-        if (!_nativeWallpaper.Start())
+        _webWallpaper = new WebWallpaperHost();
+        _lastSentCoverUri = null;
+        _lastSentLinesSig = null;
+        _lastSentIdleSig = null;
+        _webWallpaper.Ready += () =>
         {
-            _nativeWallpaper.Dispose();
-            _nativeWallpaper = null;
+            _lastSentCoverUri = null;
+            _lastSentLinesSig = null;
+            _lastSentIdleSig = null;
+            PushWallpaperLyricsTick(null, EventArgs.Empty);
+            _ = Task.Delay(3500).ContinueWith(_ => MemoryTrim.Trim(force: true));
+        };
+        bool ok = await _webWallpaper.StartAsync();
+        if (!ok)
+        {
+            _webWallpaper.Dispose();
+            _webWallpaper = null;
             SyncWallpaperIcons(false);
             RefreshWallpaperLyricsUi();
             return;
@@ -102,28 +116,27 @@ public partial class MainWindow
         if (save) { _settings.WallpaperLyrics = true; _settings.Save(); }
         SyncWallpaperIcons(true);
 
-        _wallpaperTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-        _wallpaperTimer.Tick -= PushWallpaperLyricsTick;
-        _wallpaperTimer.Tick += PushWallpaperLyricsTick;
-        _wallpaperTimer.Start();
+        _webWallpaperTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _webWallpaperTimer.Tick -= PushWallpaperLyricsTick;
+        _webWallpaperTimer.Tick += PushWallpaperLyricsTick;
+        _webWallpaperTimer.Start();
 
-        _wallpaperZTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _wallpaperZTimer.Tick -= ReconcileWallpaperTick;
-        _wallpaperZTimer.Tick += ReconcileWallpaperTick;
-        _wallpaperZTimer.Start();
+        _webWallpaperZTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _webWallpaperZTimer.Tick -= ReconcileWallpaperTick;
+        _webWallpaperZTimer.Tick += ReconcileWallpaperTick;
+        _webWallpaperZTimer.Start();
 
         PushWallpaperLyricsTick(null, EventArgs.Empty);
         RefreshWallpaperLyricsUi();
         VizControl();
-        _ = Task.Delay(3500).ContinueWith(_ => MemoryTrim.Trim(force: true));
     }
 
     private void StopWallpaperLyrics(bool save = true)
     {
-        _wallpaperTimer?.Stop();
-        _wallpaperZTimer?.Stop();
-        _nativeWallpaper?.Dispose();
-        _nativeWallpaper = null;
+        _webWallpaperTimer?.Stop();
+        _webWallpaperZTimer?.Stop();
+        _webWallpaper?.Dispose();
+        _webWallpaper = null;
         SyncWallpaperIcons(false);
         if (save) { _settings.WallpaperLyrics = false; _settings.Save(); }
         RefreshWallpaperLyricsUi();
@@ -136,7 +149,7 @@ public partial class MainWindow
         style = NormalizeWallpaperStyle(style);
         _settings.WallpaperLyricsStyle = style;
         _settings.Save();
-        if (_nativeWallpaper is not { IsActive: true })
+        if (_webWallpaper is not { IsActive: true })
             StartWallpaperLyrics(save: true);
         else
         {
@@ -158,7 +171,7 @@ public partial class MainWindow
                     MusicBgStyleBox.Items.Add(st.Name);
             }
 
-            bool on = _nativeWallpaper is { IsActive: true };
+            bool on = _webWallpaper is { IsActive: true };
             string style = NormalizeWallpaperStyle(_settings.WallpaperLyricsStyle);
             string bgMode = NormalizeWallpaperBgMode(_settings.WallpaperBgMode);
             string textSize = NormalizeWallpaperTextSize(_settings.WallpaperTextSize);
@@ -217,7 +230,7 @@ public partial class MainWindow
         if (_wallpaperUiSync) return;
         _settings.WallpaperHideIcons = WallpaperHideIconsSwitch.IsChecked == true;
         _settings.Save();
-        SyncWallpaperIcons(_nativeWallpaper is { IsActive: true });
+        SyncWallpaperIcons(_webWallpaper is { IsActive: true });
     }
 
     private void MusicBgStyleBox_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
@@ -266,14 +279,14 @@ public partial class MainWindow
 
     private void ReconcileWallpaperTick(object? sender, EventArgs e)
     {
-        _nativeWallpaper?.ReconcileZOrder();
+        _webWallpaper?.ReconcileZOrder();
         VizControl();
         if (_lastMedia?.IsPlaying != true) MemoryTrim.Trim();
     }
 
     private void PushWallpaperLyricsTick(object? sender, EventArgs e)
     {
-        if (_nativeWallpaper is not { IsActive: true }) return;
+        if (_webWallpaper is not { IsActive: true }) return;
         var m = _lastMedia;
         bool hasTrack = m is { Title.Length: > 0 };
         var pos = hasTrack ? LyricsPosition() : TimeSpan.Zero;
@@ -281,58 +294,77 @@ public partial class MainWindow
         if (!ReferenceEquals(_cachedArtRef, _lastArt))
         {
             _cachedArtRef = _lastArt;
-            _cachedPalette = ExtractPaletteColors(_lastArt, _albumColor);
+            _cachedArtDataUri = EncodeArtDataUri(_lastArt);
+            _cachedPalette = ExtractPalette(_lastArt, _albumColor);
         }
 
-        var accent = _albumColor ?? Color.FromRgb(0x63, 0x66, 0xF1);
-        var albumBg = _albumColor is { } ac
-            ? Color.FromRgb(
-                (byte)Math.Clamp(6 + (int)(ac.R * 0.11), 6, 36),
-                (byte)Math.Clamp(6 + (int)(ac.G * 0.11), 6, 36),
-                (byte)Math.Clamp(8 + (int)(ac.B * 0.11), 8, 38))
-            : Color.FromRgb(9, 9, 11);
-
-        int lineCount = _currentLyrics is { Lines.Count: > 0 } lyr ? lyr.Lines.Count : 0;
-        string linesKey = $"{_lyricsKey}|{lineCount}";
-        if (linesKey != _cachedLinesKey)
-        {
-            _cachedLinesKey = linesKey;
-            _cachedLines = _currentLyrics is { Lines.Count: > 0 } l
-                ? l.Lines.Select(x => new WallpaperLyricLine(x.Time.TotalSeconds, x.Text)).ToArray()
-                : [];
-        }
+        var c = _albumColor ?? Color.FromRgb(0x63, 0x66, 0xF1);
+        string accentHex = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+        string albumBg = _albumColor is { } ac
+            ? $"#{Math.Clamp(6 + (int)(ac.R * 0.11), 6, 36):X2}{Math.Clamp(6 + (int)(ac.G * 0.11), 6, 36):X2}{Math.Clamp(8 + (int)(ac.B * 0.11), 8, 38):X2}"
+            : "#09090B";
 
         bool playing = m?.IsPlaying == true;
-        _nativeWallpaper.UpdateState(new WallpaperState(
-            Key: _lyricsKey,
-            Title: m?.Title ?? "",
-            Artist: m?.Artist ?? "",
-            Cover: _lastArt,
-            Accent: accent,
-            AlbumBg: albumBg,
-            BgMode: NormalizeWallpaperBgMode(_settings.WallpaperBgMode),
-            TextSize: NormalizeWallpaperTextSize(_settings.WallpaperTextSize),
-            Palette: _cachedPalette,
-            Style: NormalizeWallpaperStyle(_settings.WallpaperLyricsStyle),
-            Playing: playing,
-            Peak: playing ? _audio.Peak : 0f,
-            Loading: hasTrack && _lyricsLoaded != _lyricsKey,
-            PosSec: pos.TotalSeconds,
-            DurSec: (m?.Duration ?? TimeSpan.Zero).TotalSeconds,
-            EmptyTitle: L.T("Ничего не играет"),
-            EmptySubtitle: L.T("Включите музыку в любом плеере"),
-            Lines: _cachedLines));
+        bool loading = hasTrack && _lyricsLoaded != _lyricsKey;
+        string style = NormalizeWallpaperStyle(_settings.WallpaperLyricsStyle);
+        string bgMode = NormalizeWallpaperBgMode(_settings.WallpaperBgMode);
+        string textSize = NormalizeWallpaperTextSize(_settings.WallpaperTextSize);
+        int lineCount = _currentLyrics is { Lines.Count: > 0 } lyr ? lyr.Lines.Count : 0;
+        string linesSig = $"{_lyricsKey}|{lineCount}";
+        double posSec = pos.TotalSeconds;
+        double durSec = (m?.Duration ?? TimeSpan.Zero).TotalSeconds;
+
+        // Skip redundant IPC & JSON allocation completely while paused/idle if nothing changed
+        string idleSig = $"{_lyricsKey}|{m?.Title}|{m?.Artist}|{style}|{bgMode}|{textSize}|{accentHex}|{albumBg}|{loading}|{Math.Round(posSec, 1)}|{Math.Round(durSec, 1)}|{_cachedArtDataUri.Length}|{linesSig}";
+        if (!playing && idleSig == _lastSentIdleSig) return;
+        _lastSentIdleSig = playing ? null : idleSig;
+
+        var payload = new Dictionary<string, object>(18)
+        {
+            ["key"] = _lyricsKey,
+            ["title"] = m?.Title ?? "",
+            ["artist"] = m?.Artist ?? "",
+            ["accent"] = accentHex,
+            ["albumBg"] = albumBg,
+            ["bgMode"] = bgMode,
+            ["textSize"] = textSize,
+            ["palette"] = _cachedPalette,
+            ["style"] = style,
+            ["playing"] = playing,
+            ["peak"] = playing ? _audio.Peak : 0f,
+            ["loading"] = loading,
+            ["pos"] = posSec,
+            ["dur"] = durSec,
+            ["emptyTitle"] = L.T("Ничего не играет"),
+            ["emptySubtitle"] = L.T("Включите музыку в любом плеере"),
+        };
+
+        // Only transmit large PNG cover & lyrics array when they actually change (eliminates >99% IPC/GC churn)
+        if (_cachedArtDataUri != _lastSentCoverUri)
+        {
+            _lastSentCoverUri = _cachedArtDataUri;
+            payload["cover"] = _cachedArtDataUri;
+        }
+        if (linesSig != _lastSentLinesSig)
+        {
+            _lastSentLinesSig = linesSig;
+            payload["lines"] = _currentLyrics is { Lines.Count: > 0 } l
+                ? l.Lines.Select(x => new { t = x.Time.TotalSeconds, text = x.Text }).ToArray()
+                : Array.Empty<object>();
+        }
+
+        _webWallpaper.UpdateState(payload);
     }
 
-    private static Color[] ExtractPaletteColors(BitmapSource? bmp, Color? fallback)
+    private static string[] ExtractPalette(BitmapSource? bmp, Color? fallback)
     {
         var fc = fallback ?? Color.FromRgb(0x63, 0x66, 0xF1);
-        Color[] def =
+        string[] def =
         [
-            fc,
-            Color.FromRgb((byte)Math.Clamp(fc.R + 40, 0, 255), (byte)Math.Clamp(fc.G + 20, 0, 255), (byte)Math.Clamp(fc.B + 50, 0, 255)),
-            Color.FromRgb((byte)Math.Clamp(fc.R / 2 + 20, 0, 255), (byte)Math.Clamp(fc.G / 2 + 20, 0, 255), (byte)Math.Clamp(fc.B / 2 + 24, 0, 255)),
-            Color.FromRgb(0xE4, 0xE4, 0xE7)
+            $"#{fc.R:X2}{fc.G:X2}{fc.B:X2}",
+            $"#{Math.Clamp(fc.R + 40, 0, 255):X2}{Math.Clamp(fc.G + 20, 0, 255):X2}{Math.Clamp(fc.B + 50, 0, 255):X2}",
+            $"#{Math.Clamp(fc.R / 2 + 20, 0, 255):X2}{Math.Clamp(fc.G / 2 + 20, 0, 255):X2}{Math.Clamp(fc.B / 2 + 24, 0, 255):X2}",
+            "#E4E4E7"
         ];
         if (bmp == null) return def;
         try
@@ -351,7 +383,7 @@ public partial class MainWindow
                 (0, h / 2, w / 2, h),
                 (w / 2, h / 2, w, h),
             };
-            var result = new Color[4];
+            var result = new string[4];
             for (int q = 0; q < 4; q++)
             {
                 var (x0, y0, x1, y1) = rects[q];
@@ -367,10 +399,25 @@ public partial class MainWindow
                         sb += px[idx]; sg += px[idx + 1]; sr += px[idx + 2]; count++;
                     }
                 }
-                result[q] = count == 0 ? def[q] : Color.FromRgb((byte)(sr / count), (byte)(sg / count), (byte)(sb / count));
+                if (count == 0) result[q] = def[q];
+                else result[q] = $"#{(int)(sr / count):X2}{(int)(sg / count):X2}{(int)(sb / count):X2}";
             }
             return result;
         }
         catch { return def; }
+    }
+
+    private static string EncodeArtDataUri(BitmapSource? bmp)
+    {
+        if (bmp == null) return "";
+        try
+        {
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(bmp));
+            using var ms = new MemoryStream();
+            enc.Save(ms);
+            return "data:image/png;base64," + Convert.ToBase64String(ms.ToArray());
+        }
+        catch { return ""; }
     }
 }

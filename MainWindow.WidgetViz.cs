@@ -23,7 +23,7 @@ public partial class MainWindow
     private Func<float[]>? _vizDemo;
 
     private bool WallpaperNeedsSpectrum =>
-        _nativeWallpaper is { IsActive: true } && NormalizeWallpaperStyle(_settings.WallpaperLyricsStyle) is "spectrum" or "cassette";
+        _webWallpaper is { IsActive: true } && NormalizeWallpaperStyle(_settings.WallpaperLyricsStyle) is "spectrum" or "cassette";
 
     private VizStyle? MusicVizStyle => _settings.MusicViz switch { "bars" => VizStyle.Bars, "ring" => VizStyle.Ring, "off" => null, _ => VizStyle.Wave };
 
@@ -47,7 +47,7 @@ public partial class MainWindow
         if (_vizDemo != null) { bands = _vizDemo(); wpBands = bands; }
         else { _viz.Frame(); bands = _viz.Bands; wpBands = _viz.RawBands; }
         foreach (var v in LiveVizViews()) { v.Color = _vizColor; v.Push(bands); }
-        if (WallpaperNeedsSpectrum) _nativeWallpaper?.UpdateBands(wpBands);
+        if (WallpaperNeedsSpectrum) _webWallpaper?.UpdateBands(wpBands);
     }
 
     /// <summary>Once a second: start or stop the capture and the 30 fps drawing.</summary>
@@ -67,7 +67,7 @@ public partial class MainWindow
                 _viz.Stop();
                 _vizTimer.Stop();
                 foreach (var v in LiveVizViews()) v.Clear();
-                if (wpSpec) _nativeWallpaper?.UpdateBands(_viz.RawBands);
+                if (wpSpec) _webWallpaper?.UpdateBands(_viz.RawBands);
             }
             else if (wpSpec)
             {

@@ -4614,7 +4614,7 @@ public partial class MainWindow : Window
         }
         _tray.ContextMenuStrip.Opening += (_, _) =>
         {
-            bgLyricsItem.Checked = _nativeWallpaper?.IsActive == true;
+            bgLyricsItem.Checked = _webWallpaper?.IsActive == true;
             var cur = NormalizeWallpaperStyle(_settings.WallpaperLyricsStyle);
             foreach (var (id, item) in styleItems) item.Checked = cur == id;
         };
